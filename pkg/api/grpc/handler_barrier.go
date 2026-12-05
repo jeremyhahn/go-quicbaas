@@ -24,6 +24,7 @@ import (
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	qrdbsdk "github.com/jeremyhahn/go-qrdb/sdk/go"
+	qrdbtransport "github.com/jeremyhahn/go-qrdb/sdk/go/transport"
 	secure "github.com/jeremyhahn/go-xkms/sdk/go/secure"
 
 	pb "github.com/jeremyhahn/go-quicbaas/api/proto"
@@ -142,7 +143,11 @@ func (s *BarrierServer) BarrierInitialize(ctx context.Context, req *pb.BarrierIn
 	}
 	secret := req.GetSecret()
 	defer secure.Wipe(secret)
-	if err := s.barrierSvc.BarrierInitialize(ctx, secret); err != nil {
+	if err := s.barrierSvc.BarrierInitialize(ctx, &qrdbtransport.BarrierInitializeRequest{
+		Secret:  secret,
+		SOPin:   req.GetSoPin(),
+		UserPin: req.GetUserPin(),
+	}); err != nil {
 		return nil, mapBarrierError(err)
 	}
 	return &emptypb.Empty{}, nil
@@ -187,10 +192,12 @@ func (s *BarrierServer) BarrierStatus(ctx context.Context, _ *emptypb.Empty) (*p
 		return nil, mapBarrierError(err)
 	}
 	return &pb.BarrierStatusResponse{
-		Sealed:         info.Sealed,
-		Strategy:       info.Strategy,
-		HardwareBacked: info.HardwareBacked,
-		InitializedAt:  formatTime(info.InitializedAt),
+		Sealed:          info.Sealed,
+		Strategy:        info.Strategy,
+		HardwareBacked:  info.HardwareBacked,
+		InitializedAt:   info.InitializedAt,
+		ShamirThreshold: int32(info.ShamirThreshold),
+		ShamirTotal:     int32(info.ShamirTotal),
 	}, nil
 }
 
@@ -215,7 +222,13 @@ func (s *BarrierServer) BarrierShamirInitialize(ctx context.Context, req *pb.Bar
 	}
 	secret := req.GetSecret()
 	defer secure.Wipe(secret)
-	info, err := s.barrierSvc.BarrierInitializeShamir(ctx, secret, int(req.GetThreshold()), int(req.GetTotalShares()))
+	info, err := s.barrierSvc.BarrierInitializeShamir(ctx, &qrdbtransport.BarrierInitializeShamirRequest{
+		Secret:      secret,
+		Threshold:   int(req.GetThreshold()),
+		TotalShares: int(req.GetTotalShares()),
+		SOPin:       req.GetSoPin(),
+		UserPin:     req.GetUserPin(),
+	})
 	if err != nil {
 		return nil, mapBarrierError(err)
 	}
@@ -224,6 +237,7 @@ func (s *BarrierServer) BarrierShamirInitialize(ctx context.Context, req *pb.Bar
 	return &pb.BarrierShamirInitializeResponse{
 		Threshold:   int32(info.Threshold),
 		TotalShares: int32(info.TotalShares),
+		ShareCount:  int32(info.ShareCount),
 	}, nil
 }
 
@@ -285,7 +299,10 @@ func (s *BarrierServer) BarrierRekey(ctx context.Context, req *pb.BarrierRekeyRe
 	if req.GetThreshold() > req.GetTotal() {
 		return nil, status.Error(codes.InvalidArgument, "threshold cannot exceed total")
 	}
-	info, err := s.barrierSvc.BarrierRekey(ctx, int(req.GetThreshold()), int(req.GetTotal()))
+	info, err := s.barrierSvc.BarrierRekey(ctx, &qrdbtransport.BarrierRekeyRequest{
+		Threshold: int(req.GetThreshold()),
+		Total:     int(req.GetTotal()),
+	})
 	if err != nil {
 		return nil, mapBarrierError(err)
 	}
@@ -294,6 +311,7 @@ func (s *BarrierServer) BarrierRekey(ctx context.Context, req *pb.BarrierRekeyRe
 	return &pb.BarrierShamirInitializeResponse{
 		Threshold:   int32(info.Threshold),
 		TotalShares: int32(info.TotalShares),
+		ShareCount:  int32(info.ShareCount),
 	}, nil
 }
 
@@ -314,15 +332,19 @@ func (s *BarrierServer) BarrierRecoveryGenerate(ctx context.Context, req *pb.Bar
 	if req.GetThreshold() > req.GetTotal() {
 		return nil, status.Error(codes.InvalidArgument, "threshold cannot exceed total")
 	}
-	info, err := s.barrierSvc.BarrierGenerateRecoveryKeys(ctx, int(req.GetThreshold()), int(req.GetTotal()))
+	info, err := s.barrierSvc.BarrierGenerateRecoveryKeys(ctx, &qrdbtransport.BarrierGenerateRecoveryKeysRequest{
+		Threshold: int(req.GetThreshold()),
+		Total:     int(req.GetTotal()),
+	})
 	if err != nil {
 		return nil, mapBarrierError(err)
 	}
 	// Recovery shares are sealed to enrolled recovery officers and never
 	// returned; only the threshold/total metadata is reported.
 	return &pb.BarrierRecoveryKeysResponse{
-		Threshold: int32(info.Threshold),
-		Total:     int32(info.Total),
+		Threshold:  int32(info.Threshold),
+		Total:      int32(info.Total),
+		ShareCount: int32(info.ShareCount),
 	}, nil
 }
 
@@ -384,7 +406,7 @@ func (s *BarrierServer) BarrierRootToken(ctx context.Context, req *pb.BarrierRoo
 	}
 	return &pb.BarrierRootTokenResponse{
 		Token:     info.Token,
-		CreatedAt: formatTime(info.CreatedAt),
+		CreatedAt: info.CreatedAt,
 	}, nil
 }
 
